@@ -1,0 +1,2820 @@
+openapi: 3.0.3
+info:
+  title: MyanmarBiz API
+  version: 1.0.0
+  description: |
+    Versioned Laravel API for MyanmarBiz. Swagger UI can load this file directly;
+    no application frontend or Swagger server is required.
+
+    **Authentication:** Protected endpoints use a Sanctum personal access token,
+    sent as `Authorization: Bearer <token>`. Public registration/login are
+    throttled. Logout revokes the presented token; refresh rotates it.
+
+    **Tenant resolution:** Shop APIs use the validated tenant context derived
+    from the request host/domain, not a client-supplied shop ID. Storefront
+    endpoints require a resolved active shop domain. A shop-scoped request must
+    also be authenticated and authorized as a member of that shop.
+
+    **Domain resolution:** `GET /domain/resolve` resolves the request Host to an
+    active shop domain. Send the storefront/shop domain in the HTTP Host header.
+    Never trust a body or query `shop_id` as tenant identity.
+
+    **RBAC:** Shop permissions are evaluated against the current tenant and
+    membership. All `/platform/*` routes require the global `platform-owner`
+    role; the individual platform permission requirements are documented per
+    operation. A platform role is neither shop membership nor customer status.
+
+    **Common responses:** Successes use `{success:true,message,data,meta}`.
+    Paginated `data` is an array and `meta` contains current_page, per_page,
+    total, last_page, from, and to. Non-paginated responses use an object or
+    empty object in `meta`. Errors use `{success:false,message,errors}`.
+
+    **Error status codes:** 400 bad request; 401 missing/invalid authentication;
+    403 authenticated but not authorized; 404 resource/tenant not found; 409
+    conflicting state or duplicate operation; 419 CSRF/session issue where
+    applicable; 422 validation failure; 429 rate limit; 500 unexpected server
+    failure. Validation errors map input keys to message arrays.
+
+    Money is decimal text, not floating-point. Price, subtotal, discounts, tax,
+    shipping and totals are calculated by the server; clients must not submit
+    calculated totals. File references use the central files API. Private files
+    require authorization and are not public URLs.
+servers:
+  - url: /
+    description: Current deployment origin
+tags:
+  - name: System
+  - name: Authentication
+  - name: Domains
+  - name: Files
+  - name: Notifications
+  - name: Orders
+  - name: Payments
+  - name: Platform
+  - name: Shop
+  - name: Categories
+  - name: Customers
+  - name: Discounts
+  - name: Expenses
+  - name: Inventory
+  - name: POS
+  - name: Products
+  - name: Reports
+  - name: Subscriptions
+  - name: Storefront
+security:
+  - SanctumBearer: []
+paths:
+  /api/v1/health:
+    get:
+      tags: [System]
+      operationId: health
+      summary: Check API liveness
+      description: Public liveness check only; it does not check database, queue, or external service readiness.
+      security: []
+      responses:
+        '200':
+          description: API is alive.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SuccessEnvelope'}
+              example: {success: true, message: "API is healthy.", data: {status: ok}, meta: {}}
+        '500': {$ref: '#/components/responses/ServerError'}
+  /api/v1/version:
+    get:
+      tags: [System]
+      operationId: version
+      summary: Get API version
+      security: []
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '500': {$ref: '#/components/responses/ServerError'}
+  /api/v1/auth/register:
+    post:
+      tags: [Authentication]
+      operationId: register
+      summary: Register a customer account
+      description: Public; rate limited. Creates a customer account and returns a Sanctum token.
+      security: []
+      x-rate-limit: 5 requests per minute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterRequest'}
+            example: {name: "Aye Chan", email: aye@example.com, phone: "+959123456789", password: "SecurePassword123", password_confirmation: "SecurePassword123"}
+      responses:
+        '201':
+          description: Registered.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SuccessEnvelope'}
+              example: {success: true, message: "Registration successful.", data: {user: {id: 42, name: "Aye Chan", email: aye@example.com}, token: "1|token"}, meta: {}}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Log in using email or phone
+      description: Public; rate limited. Returns a bearer token. Invalid credentials return 401.
+      security: []
+      x-rate-limit: 6 requests per minute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+            example: {login: "aye@example.com", password: "SecurePassword123", device_name: "mobile"}
+      responses:
+        '200':
+          description: Authenticated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SuccessEnvelope'}
+              example: {success: true, message: "Login successful", data: {user: {id: 42, name: "Aye Chan"}, token: "1|token"}, meta: {}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: Revoke current token
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/auth/refresh:
+    post:
+      tags: [Authentication]
+      operationId: refreshToken
+      summary: Rotate current token
+      description: Revokes the presented token and returns a replacement.
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/auth/me:
+    get:
+      tags: [Authentication]
+      operationId: currentUser
+      summary: Get authenticated user profile
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/auth/profile:
+    put:
+      tags: [Authentication]
+      operationId: updateProfile
+      summary: Update authenticated user profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProfileRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/auth/password:
+    put:
+      tags: [Authentication]
+      operationId: changePassword
+      summary: Change password
+      description: Requires current password; rate limited.
+      x-rate-limit: 5 requests per minute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangePasswordRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/domain/resolve:
+    get:
+      tags: [Domains]
+      operationId: resolveDomain
+      summary: Resolve current host to a shop
+      description: Public domain resolution. Tenant is derived from the request Host header; inactive/unrecognized domains are not resolved.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/files:
+    post:
+      tags: [Files]
+      operationId: uploadFile
+      summary: Upload a file
+      description: Authenticated multipart upload. Visibility/category validation applies; private files are never anonymously downloadable.
+      x-rate-limit: 20 requests per minute
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {$ref: '#/components/schemas/FileUploadRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/files/{file}:
+    parameters:
+      - $ref: '#/components/parameters/FileId'
+    get:
+      tags: [Files]
+      operationId: getFile
+      summary: Access file
+      description: Public files redirect to their URL; private files are streamed only to an authorized requester.
+      security:
+        - {}
+        - SanctumBearer: []
+      responses:
+        '200': {description: Private file stream.}
+        '302': {description: Redirect to public file URL.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [Files]
+      operationId: deleteFile
+      summary: Delete owned/authorized file
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/files/{file}/thumbnail:
+    get:
+      tags: [Files]
+      operationId: getFileThumbnail
+      summary: Access file thumbnail
+      security:
+        - {}
+        - SanctumBearer: []
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '200': {description: Authorized private thumbnail stream.}
+        '302': {description: Redirect to public thumbnail.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/notifications:
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      summary: List current user's notifications
+      description: Results are strictly scoped to the authenticated user.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/notifications/read-all:
+    post:
+      tags: [Notifications]
+      operationId: readAllNotifications
+      summary: Mark all own notifications as read
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/notifications/{notification}/read:
+    post:
+      tags: [Notifications]
+      operationId: readNotification
+      summary: Mark own notification as read
+      parameters:
+        - $ref: '#/components/parameters/NotificationId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/orders:
+    get:
+      tags: [Orders]
+      operationId: listCustomerOrders
+      summary: List authenticated customer's orders
+      description: Supports pagination, status/date filters, and allow-listed sorting.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: status, in: query, schema: {type: string}, description: Order status filter.}
+        - {name: shop_id, in: query, schema: {type: integer}, description: Optional shop filter; ownership is still enforced.}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/orders/{order}:
+    get:
+      tags: [Orders]
+      operationId: getCustomerOrder
+      summary: Get own order and immutable item snapshots
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/orders/{order}/cancel:
+    post:
+      tags: [Orders]
+      operationId: cancelCustomerOrder
+      summary: Cancel own eligible order
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CancelOrderRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/orders/{order}/payment-proof:
+    post:
+      tags: [Payments]
+      operationId: submitPaymentProof
+      summary: Submit private proof for an order payment
+      description: Customer-owned order only. FileService stores the proof privately; payment state cannot be set by the client.
+      x-rate-limit: 10 requests per minute
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {$ref: '#/components/schemas/PaymentProofRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/payments:
+    get:
+      tags: [Payments]
+      operationId: listPayments
+      summary: List current user's payments
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - {name: status, in: query, schema: {type: string}, description: Payment status filter.}
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/payments/{payment}:
+    get:
+      tags: [Payments]
+      operationId: getPayment
+      summary: Get an authorized payment
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/platform/dashboard:
+    get:
+      tags: [Platform]
+      operationId: platformDashboard
+      summary: Get platform-wide dashboard statistics
+      description: Platform Owner; requires `platform.dashboard.view`.
+      x-permission: platform.dashboard.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/platform/shops:
+    get:
+      tags: [Platform]
+      operationId: listPlatformShops
+      summary: List platform shops
+      description: Platform Owner; requires `platform.shops.view`. Supports status, search, pagination, and allow-listed sort.
+      x-permission: platform.shops.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: status, in: query, schema: {type: string, enum: [pending, active, suspended, inactive]}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Platform]
+      operationId: createPlatformShop
+      summary: Create a shop
+      description: Platform Owner; requires `platform.shops.create`. The owner must be an active non-platform user.
+      x-permission: platform.shops.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateShopRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/shops/{shop}:
+    parameters:
+      - $ref: '#/components/parameters/ShopId'
+    get:
+      tags: [Platform]
+      operationId: getPlatformShop
+      summary: View a shop
+      x-permission: platform.shops.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Platform]
+      operationId: updatePlatformShop
+      summary: Update a shop
+      x-permission: platform.shops.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateShopRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/shops/{shop}/activate:
+    post:
+      tags: [Platform]
+      operationId: activateShop
+      summary: Activate a shop
+      x-permission: platform.shops.update
+      parameters:
+        - $ref: '#/components/parameters/ShopId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/platform/shops/{shop}/suspend:
+    post:
+      tags: [Platform]
+      operationId: suspendShop
+      summary: Suspend a shop
+      x-permission: platform.shops.update
+      parameters:
+        - $ref: '#/components/parameters/ShopId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/platform/shops/{shop}/domains/subdomain:
+    post:
+      tags: [Platform, Domains]
+      operationId: provisionShopSubdomain
+      summary: Provision shop subdomain
+      x-permission: platform.domains.manage
+      parameters:
+        - $ref: '#/components/parameters/ShopId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProvisionSubdomainRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/domains:
+    get:
+      tags: [Platform, Domains]
+      operationId: listPlatformDomains
+      summary: List domains for review
+      x-permission: platform.domains.manage
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - {name: status, in: query, schema: {type: string}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/platform/domains/{shopDomain}/approve:
+    post:
+      tags: [Platform, Domains]
+      operationId: approveDomain
+      summary: Approve verified domain
+      x-permission: platform.domains.manage
+      parameters:
+        - $ref: '#/components/parameters/ShopDomainId'
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ApproveDomainRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/platform/domains/{shopDomain}/reject:
+    post:
+      tags: [Platform, Domains]
+      operationId: rejectDomain
+      summary: Reject domain
+      x-permission: platform.domains.manage
+      parameters:
+        - $ref: '#/components/parameters/ShopDomainId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/platform/domains/{shopDomain}/activate:
+    post:
+      tags: [Platform, Domains]
+      operationId: reactivateDomain
+      summary: Reactivate suspended domain
+      x-permission: platform.domains.manage
+      parameters:
+        - $ref: '#/components/parameters/ShopDomainId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/domains/{shopDomain}/suspend:
+    post:
+      tags: [Platform, Domains]
+      operationId: suspendDomain
+      summary: Suspend active domain
+      x-permission: platform.domains.manage
+      parameters:
+        - $ref: '#/components/parameters/ShopDomainId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/platform/users:
+    get:
+      tags: [Platform]
+      operationId: listPlatformUsers
+      summary: Search platform users
+      x-permission: platform.users.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: status, in: query, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/platform/users/{user}:
+    get:
+      tags: [Platform]
+      operationId: getPlatformUser
+      summary: View user and role assignments
+      x-permission: platform.users.view
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/platform/users/{user}/status:
+    put:
+      tags: [Platform]
+      operationId: updatePlatformUserStatus
+      summary: Change user account status
+      x-permission: platform.users.view
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: {type: string, enum: [active, pending, suspended, disabled]}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/users/{user}/roles:
+    post:
+      tags: [Platform]
+      operationId: assignPlatformUserRole
+      summary: Assign global/customer or shop-scoped role
+      x-permission: platform.roles.manage
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role_id]
+              properties:
+                role_id: {type: integer, minimum: 1}
+                shop_id: {type: integer, nullable: true, minimum: 1}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/roles:
+    get:
+      tags: [Platform]
+      operationId: listPlatformRoles
+      summary: List roles and permissions
+      x-permission: platform.roles.manage
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Platform]
+      operationId: createPlatformRole
+      summary: Create role
+      x-permission: platform.roles.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RoleCreateRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/roles/{role}:
+    put:
+      tags: [Platform]
+      operationId: updatePlatformRole
+      summary: Update role and permission assignments
+      x-permission: platform.roles.manage
+      parameters:
+        - $ref: '#/components/parameters/RoleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RoleUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Platform]
+      operationId: deletePlatformRole
+      summary: Delete unassigned role
+      x-permission: platform.roles.manage
+      parameters:
+        - $ref: '#/components/parameters/RoleId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/platform/permissions:
+    get:
+      tags: [Platform]
+      operationId: listPlatformPermissions
+      summary: List permission catalog
+      x-permission: platform.roles.manage
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Platform]
+      operationId: createPlatformPermission
+      summary: Create permission catalog entry
+      x-permission: platform.roles.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PermissionRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/permissions/{permission}:
+    put:
+      tags: [Platform]
+      operationId: updatePlatformPermission
+      summary: Update permission catalog entry
+      x-permission: platform.roles.manage
+      parameters:
+        - $ref: '#/components/parameters/PermissionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PermissionUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Platform]
+      operationId: deletePlatformPermission
+      summary: Delete permission not assigned to a role
+      x-permission: platform.roles.manage
+      parameters:
+        - $ref: '#/components/parameters/PermissionId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/platform/settings:
+    get:
+      tags: [Platform]
+      operationId: listPlatformSettings
+      summary: Read typed system settings
+      x-permission: platform.settings.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Platform]
+      operationId: updatePlatformSettings
+      summary: Create/update typed system settings
+      x-permission: platform.settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingsRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/reports/overview:
+    get:
+      tags: [Platform, Reports]
+      operationId: platformOverviewReport
+      summary: Get platform-wide statistics for date range
+      x-permission: platform.dashboard.view
+      parameters:
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}, description: Must be on or after from.}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/plans:
+    get:
+      tags: [Platform, Subscriptions]
+      operationId: listPlans
+      summary: List subscription plans and database-defined features
+      x-permission: platform.plans.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Platform, Subscriptions]
+      operationId: createPlan
+      summary: Create subscription plan
+      x-permission: platform.plans.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/plans/{plan}:
+    put:
+      tags: [Platform, Subscriptions]
+      operationId: updatePlan
+      summary: Update plan and features
+      x-permission: platform.plans.manage
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Platform, Subscriptions]
+      operationId: deletePlan
+      summary: Soft-delete unused plan
+      x-permission: platform.plans.manage
+      parameters:
+        - $ref: '#/components/parameters/PlanId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/subscriptions:
+    get:
+      tags: [Platform, Subscriptions]
+      operationId: listSubscriptions
+      summary: List platform subscriptions
+      x-permission: platform.subscriptions.manage
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - {name: status, in: query, schema: {type: string}}
+        - {name: shop_id, in: query, schema: {type: integer}}
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/platform/subscriptions/{subscription}/suspend:
+    post:
+      tags: [Platform, Subscriptions]
+      operationId: suspendSubscription
+      summary: Suspend current subscription
+      x-permission: platform.subscriptions.manage
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/subscriptions/{subscription}/activate:
+    post:
+      tags: [Platform, Subscriptions]
+      operationId: activateSubscription
+      summary: Reactivate suspended subscription
+      x-permission: platform.subscriptions.manage
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/subscription-payments:
+    get:
+      tags: [Platform, Subscriptions]
+      operationId: listSubscriptionPayments
+      summary: List subscription payments for review
+      x-permission: platform.subscriptions.manage
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - {name: status, in: query, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/platform/subscription-payments/{payment}/verify:
+    post:
+      tags: [Platform, Subscriptions]
+      operationId: verifySubscriptionPayment
+      summary: Verify payment and activate subscription
+      x-permission: platform.subscriptions.manage
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionPaymentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reference: {type: string, maxLength: 150}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/subscription-payments/{payment}/revert-verification:
+    post:
+      tags: [Platform, Subscriptions]
+      operationId: revertSubscriptionPaymentVerification
+      summary: Cancel a mistakenly verified payment and subscription
+      x-permission: platform.subscriptions.manage
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionPaymentId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/subscription-payments/{payment}/fail:
+    post:
+      tags: [Platform, Subscriptions]
+      operationId: failSubscriptionPayment
+      summary: Mark pending subscription payment failed
+      x-permission: platform.subscriptions.manage
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionPaymentId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/platform/orders:
+    get:
+      tags: [Platform, Orders]
+      operationId: listPlatformOrders
+      summary: Read-only platform order oversight
+      x-permission: platform.orders.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: status, in: query, schema: {type: string}}
+        - {name: shop_id, in: query, schema: {type: integer}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/platform/orders/{order}:
+    get:
+      tags: [Platform, Orders]
+      operationId: getPlatformOrder
+      summary: Read-only order oversight
+      x-permission: platform.orders.view
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/platform/audit-logs:
+    get:
+      tags: [Platform]
+      operationId: listPlatformAuditLogs
+      summary: View platform-wide audit log
+      x-permission: platform.audit-logs.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - {name: module, in: query, schema: {type: string}}
+        - {name: action, in: query, schema: {type: string}}
+        - {name: user_id, in: query, schema: {type: integer}}
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop:
+    get:
+      tags: [Shop]
+      operationId: currentShop
+      summary: View current tenant shop
+      x-permission: shop.settings.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Shop]
+      operationId: updateCurrentShop
+      summary: Update current tenant shop profile
+      x-permission: shop.settings.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateShopRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/settings:
+    get:
+      tags: [Shop]
+      operationId: getShopSettings
+      summary: List current shop settings
+      x-permission: shop.settings.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Shop]
+      operationId: updateShopSettings
+      summary: Update current shop settings
+      x-permission: shop.settings.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ShopSettingsRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/domains:
+    get:
+      tags: [Domains]
+      operationId: listShopDomains
+      summary: List domains for the current shop
+      description: Requires the current shop owner and `shop.domains.manage`; tenant is resolved from the request host.
+      x-permission: shop.domains.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Domains]
+      operationId: submitShopDomain
+      summary: Submit a custom domain for verification
+      description: Creates a pending custom domain and returns the TXT record needed for ownership verification. Requires the `custom_domain` subscription feature.
+      x-permission: shop.domains.manage
+      x-rate-limit: 5 requests per minute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateShopDomainRequest'}
+            example: {domain: "shop.example.com", type: custom}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/shop/domains/{shopDomain}/verify:
+    post:
+      tags: [Domains]
+      operationId: verifyShopDomain
+      summary: Verify custom domain ownership
+      description: Verifies the configured DNS TXT record. Verified domains await Platform Owner approval before activation; unresolved ownership returns HTTP 202.
+      x-permission: shop.domains.manage
+      x-rate-limit: 10 requests per minute
+      parameters:
+        - $ref: '#/components/parameters/ShopDomainId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VerifyShopDomainRequest'}
+            example: {token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '202': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/shop/audit-logs:
+    get:
+      tags: [Shop]
+      operationId: listShopAuditLogs
+      summary: List audit logs for current shop only
+      x-permission: shop.audit-logs.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - {name: module, in: query, schema: {type: string}}
+        - {name: action, in: query, schema: {type: string}}
+        - {name: user_id, in: query, schema: {type: integer}}
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/categories:
+    get:
+      tags: [Categories]
+      operationId: listCategories
+      summary: List categories for current shop
+      description: Supports nested tree/flat responses, search, active status, pagination, and allow-listed sorting.
+      x-permission: shop.categories.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: status, in: query, schema: {type: string, enum: [active, inactive]}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Categories]
+      operationId: createCategory
+      summary: Create nested category
+      x-permission: shop.categories.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CategoryRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/categories/{category}:
+    parameters:
+      - $ref: '#/components/parameters/CategoryId'
+    get:
+      tags: [Categories]
+      operationId: getCategory
+      summary: Get category in current shop
+      x-permission: shop.categories.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Categories]
+      operationId: updateCategory
+      summary: Update category
+      x-permission: shop.categories.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CategoryUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Categories]
+      operationId: deleteCategory
+      summary: Delete category
+      x-permission: shop.categories.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/storefront/categories:
+    get:
+      tags: [Storefront]
+      operationId: listStorefrontCategories
+      summary: List active categories for resolved shop
+      description: Tenant resolved using Host header; public, active categories only.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/products:
+    get:
+      tags: [Products]
+      operationId: listShopProducts
+      summary: List products in current shop
+      x-permission: shop.products.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: category_id, in: query, schema: {type: integer}}
+        - {name: status, in: query, schema: {type: string, enum: [draft, active, archived]}}
+        - {name: featured, in: query, schema: {type: boolean}}
+        - {name: min_price, in: query, schema: {type: number, minimum: 0}}
+        - {name: max_price, in: query, schema: {type: number, minimum: 0}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Products]
+      operationId: createProduct
+      summary: Create product with centrally managed images
+      x-permission: shop.products.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProductRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/products/{product}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [Products]
+      operationId: getShopProduct
+      summary: Get product in current shop
+      x-permission: shop.products.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Products]
+      operationId: updateProduct
+      summary: Update product
+      x-permission: shop.products.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProductUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Products]
+      operationId: deleteProduct
+      summary: Soft-delete product
+      x-permission: shop.products.delete
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/products/{product}/variants:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [Products]
+      operationId: listProductVariants
+      summary: List product variants
+      x-permission: shop.products.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Products]
+      operationId: createProductVariant
+      summary: Create variant for product
+      x-permission: shop.products.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VariantRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/products/{product}/variants/{variant}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+      - $ref: '#/components/parameters/VariantId'
+    put:
+      tags: [Products]
+      operationId: updateProductVariant
+      summary: Update product variant
+      x-permission: shop.products.update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VariantUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Products]
+      operationId: deleteProductVariant
+      summary: Delete product variant
+      x-permission: shop.products.update
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/storefront/products:
+    get:
+      tags: [Storefront]
+      operationId: listStorefrontProducts
+      summary: Browse active products for resolved shop
+      description: Prices are returned/calculated by backend. Supports search, category, price range, featured, pagination and sorting.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: category_id, in: query, schema: {type: integer}}
+        - {name: min_price, in: query, schema: {type: number, minimum: 0}}
+        - {name: max_price, in: query, schema: {type: number, minimum: 0}}
+        - {name: featured, in: query, schema: {type: boolean}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/storefront/products/{slug}:
+    get:
+      tags: [Storefront]
+      operationId: getStorefrontProduct
+      summary: Get active storefront product by slug
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+        - {name: slug, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/inventory:
+    get:
+      tags: [Inventory]
+      operationId: listInventory
+      summary: List current shop inventory
+      x-permission: inventory.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: product_id, in: query, schema: {type: integer}}
+        - {name: stock_status, in: query, schema: {type: string, enum: [in_stock, low_stock, out_of_stock]}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/inventory/{item}:
+    get:
+      tags: [Inventory]
+      operationId: getInventoryItem
+      summary: Get inventory item
+      x-permission: inventory.view
+      parameters:
+        - $ref: '#/components/parameters/InventoryId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/inventory/adjust:
+    post:
+      tags: [Inventory]
+      operationId: adjustInventory
+      summary: Adjust inventory and create transaction history
+      description: Transactional, row-locked operation. Negative available stock is rejected unless backorder is enabled.
+      x-permission: inventory.adjust
+      x-rate-limit: 60 requests per minute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InventoryAdjustmentRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/shop/inventory/transactions:
+    get:
+      tags: [Inventory]
+      operationId: listInventoryTransactions
+      summary: List inventory transaction history
+      x-permission: inventory.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - {name: type, in: query, schema: {type: string}}
+        - {name: product_id, in: query, schema: {type: integer}}
+        - {name: reference_type, in: query, schema: {type: string}}
+        - {name: reference_id, in: query, schema: {type: integer}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/customers:
+    get:
+      tags: [Customers]
+      operationId: listCustomers
+      summary: Search and segment current shop customers
+      x-permission: customers.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: phone, in: query, schema: {type: string}}
+        - {name: segment, in: query, schema: {type: string, enum: [new, repeat, vip, at_risk]}}
+        - {name: status, in: query, schema: {type: string}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Customers]
+      operationId: createCustomer
+      summary: Create/link a shop customer
+      x-permission: customers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomerRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/customers/summary:
+    get:
+      tags: [Customers]
+      operationId: customerSummary
+      summary: Get customer segmentation and spending summary
+      x-permission: customers.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/customers/{customer}:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      tags: [Customers]
+      operationId: getCustomer
+      summary: Get customer and order history
+      x-permission: customers.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Customers]
+      operationId: updateCustomer
+      summary: Update shop-specific customer details
+      x-permission: customers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomerUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/customers/{customer}/addresses:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      tags: [Customers]
+      operationId: listCustomerAddresses
+      summary: List customer addresses
+      x-permission: customers.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Customers]
+      operationId: createCustomerAddress
+      summary: Add customer address
+      x-permission: customers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomerAddressRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/customers/{customer}/addresses/{address}:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/AddressId'
+    put:
+      tags: [Customers]
+      operationId: updateCustomerAddress
+      summary: Update customer address
+      x-permission: customers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomerAddressUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Customers]
+      operationId: deleteCustomerAddress
+      summary: Delete customer address
+      x-permission: customers.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/customers/{customer}/tags:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      tags: [Customers]
+      operationId: listCustomerTags
+      summary: List customer tags
+      x-permission: customers.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+    post:
+      tags: [Customers]
+      operationId: createCustomerTag
+      summary: Add customer tag
+      x-permission: customers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomerTagRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/customers/{customer}/tags/{tag}:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/TagId'
+    put:
+      tags: [Customers]
+      operationId: updateCustomerTag
+      summary: Update customer tag
+      x-permission: customers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomerTagRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Customers]
+      operationId: deleteCustomerTag
+      summary: Delete customer tag
+      x-permission: customers.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/customers/{customer}/notes:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      tags: [Customers]
+      operationId: listCustomerNotes
+      summary: List customer notes
+      x-permission: customers.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+    post:
+      tags: [Customers]
+      operationId: createCustomerNote
+      summary: Add customer note
+      x-permission: customers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomerNoteRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/customers/{customer}/notes/{note}:
+    delete:
+      tags: [Customers]
+      operationId: deleteCustomerNote
+      summary: Delete customer note
+      x-permission: customers.manage
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - $ref: '#/components/parameters/NoteId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/storefront/cart:
+    get:
+      tags: [Storefront]
+      operationId: getCart
+      summary: Get authenticated customer's cart
+      description: Requires resolved shop Host and authenticated customer. Prices and totals are server-calculated.
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [Storefront]
+      operationId: clearCart
+      summary: Clear current shop cart
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/storefront/cart/items:
+    post:
+      tags: [Storefront]
+      operationId: addCartItem
+      summary: Add item to cart
+      description: Validates active same-shop product, variant ownership and available stock. Client-supplied pricing is ignored.
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddCartItemRequest'}
+            example: {product_id: 17, variant_id: 3, quantity: 2}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/storefront/cart/items/{item}:
+    parameters:
+      - $ref: '#/components/parameters/CartItemId'
+      - $ref: '#/components/parameters/HostHeader'
+    put:
+      tags: [Storefront]
+      operationId: updateCartItem
+      summary: Change cart item quantity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateCartItemRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Storefront]
+      operationId: removeCartItem
+      summary: Remove cart item
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/storefront/checkout:
+    post:
+      tags: [Storefront]
+      operationId: checkout
+      summary: Validate cart and create an order
+      description: Idempotent checkout. Backend recalculates pricing and validates stock, customer address, shipping and discount. Client totals are never trusted; payment is not marked paid.
+      parameters:
+        - $ref: '#/components/parameters/HostHeader'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CheckoutRequest'}
+            example: {customer_address_id: 8, payment_method: "cod", discount_code: "WELCOME"}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/orders:
+    get:
+      tags: [Orders]
+      operationId: listShopOrders
+      summary: List current shop orders
+      x-permission: orders.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: status, in: query, schema: {type: string}}
+        - {name: payment_status, in: query, schema: {type: string}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/orders/{order}:
+    get:
+      tags: [Orders]
+      operationId: getShopOrder
+      summary: Get order for current shop
+      x-permission: orders.view
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/orders/{order}/status:
+    put:
+      tags: [Orders]
+      operationId: updateShopOrderStatus
+      summary: Transition order status
+      x-permission: orders.update
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrderStatusRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/payments/{payment}/proof:
+    get:
+      tags: [Payments]
+      operationId: getShopPaymentProof
+      summary: Access private proof for shop payment
+      x-permission: payments.view
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200': {description: Private proof stream or proof metadata.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/payments/{payment}/verify:
+    post:
+      tags: [Payments]
+      operationId: verifyPayment
+      summary: Verify submitted payment proof
+      description: Authorized shop workflow; verification does not itself mean frontend-set paid status.
+      x-permission: payments.verify
+      x-rate-limit: 10 requests per minute
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentDecisionRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/shop/payments/{payment}/reject:
+    post:
+      tags: [Payments]
+      operationId: rejectPayment
+      summary: Reject submitted payment proof
+      x-permission: payments.verify
+      x-rate-limit: 10 requests per minute
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentDecisionRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/pos/sessions/open:
+    post:
+      tags: [POS]
+      operationId: openPosSession
+      summary: Open cashier POS session
+      x-permission: pos.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OpenPosSessionRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/pos/sessions/current:
+    get:
+      tags: [POS]
+      operationId: getCurrentPosSession
+      summary: Get current cashier's open session
+      x-permission: pos.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/pos/sessions/{session}/close:
+    post:
+      tags: [POS]
+      operationId: closePosSession
+      summary: Close POS session and return cash summary
+      x-permission: pos.close
+      x-rate-limit: 10 requests per minute
+      parameters:
+        - $ref: '#/components/parameters/PosSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClosePosSessionRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/shop/pos/sales:
+    get:
+      tags: [POS]
+      operationId: listPosSales
+      summary: List POS sales and receipts
+      x-permission: pos.view
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {name: cashier_id, in: query, schema: {type: integer}}
+        - {name: payment_method, in: query, schema: {type: string}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [POS]
+      operationId: createPosSale
+      summary: Create transactional POS sale
+      description: Requires idempotency key and open session. Prices, discounts and tax are server-calculated; stock uses shared inventory service.
+      x-permission: pos.create
+      x-rate-limit: 30 requests per minute
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PosSaleRequest'}
+            example: {items: [{product_id: 17, quantity: "1.000"}], payment_method: cash, discount_code: null}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/shop/pos/sales/{sale}:
+    get:
+      tags: [POS]
+      operationId: getPosSale
+      summary: Get sale and receipt details
+      x-permission: pos.view
+      parameters:
+        - $ref: '#/components/parameters/SaleId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/pos/sales/{sale}/refund:
+    post:
+      tags: [POS]
+      operationId: refundPosSale
+      summary: Refund/return POS sale
+      x-permission: pos.refund
+      x-rate-limit: 10 requests per minute
+      parameters:
+        - $ref: '#/components/parameters/SaleId'
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RefundRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/discounts:
+    get:
+      tags: [Discounts]
+      operationId: listDiscounts
+      summary: List shop discounts
+      x-permission: discounts.manage
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: status, in: query, schema: {type: string}}
+        - {name: type, in: query, schema: {type: string}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Discounts]
+      operationId: createDiscount
+      summary: Create coupon or promotion
+      description: Percentage/fixed discounts, targets, minimum, date range and limits are validated and calculated server-side.
+      x-permission: discounts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiscountRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/discounts/{discount}:
+    parameters:
+      - $ref: '#/components/parameters/DiscountId'
+    get:
+      tags: [Discounts]
+      operationId: getDiscount
+      summary: Get discount
+      x-permission: discounts.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Discounts]
+      operationId: updateDiscount
+      summary: Update discount
+      x-permission: discounts.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiscountUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Discounts]
+      operationId: deleteDiscount
+      summary: Delete discount
+      x-permission: discounts.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/expenses:
+    get:
+      tags: [Expenses]
+      operationId: listExpenses
+      summary: List shop expenses
+      x-permission: expenses.manage
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {name: category_id, in: query, schema: {type: integer}}
+        - {name: payment_method, in: query, schema: {type: string}}
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200': {$ref: '#/components/responses/PaginatedSuccess'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Expenses]
+      operationId: createExpense
+      summary: Record expense
+      description: Decimal amount; attachment uses private central file storage. Creates an audit entry.
+      x-permission: expenses.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExpenseRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/expenses/categories:
+    get:
+      tags: [Expenses]
+      operationId: listExpenseCategories
+      summary: List expense categories
+      x-permission: expenses.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/expenses/summary:
+    get:
+      tags: [Expenses]
+      operationId: monthlyExpenseSummary
+      summary: Get monthly expense summary
+      x-permission: expenses.manage
+      parameters:
+        - {name: month, in: query, schema: {type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$'}, example: "2026-11"}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/expenses/{expense}:
+    parameters:
+      - $ref: '#/components/parameters/ExpenseId'
+    get:
+      tags: [Expenses]
+      operationId: getExpense
+      summary: Get expense
+      x-permission: expenses.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Expenses]
+      operationId: updateExpense
+      summary: Update expense
+      x-permission: expenses.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExpenseUpdateRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      tags: [Expenses]
+      operationId: deleteExpense
+      summary: Delete expense
+      x-permission: expenses.manage
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/reports/{report}:
+    get:
+      tags: [Reports]
+      operationId: getShopReport
+      summary: Get tenant-scoped report
+      description: "Supported report keys: sales, pos-sales, online-sales, expenses, inventory, payments, daily-sales, monthly-sales. Profit, products, categories, customers and cashier-performance use their dedicated routes and may require advanced_reports."
+      x-permission: reports.view
+      parameters:
+        - {name: report, in: path, required: true, schema: {type: string, enum: [sales, pos-sales, online-sales, expenses, inventory, payments, daily-sales, monthly-sales]}}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/ReportPeriod'
+        - $ref: '#/components/parameters/ReportFromDate'
+        - $ref: '#/components/parameters/ReportToDate'
+        - $ref: '#/components/parameters/ReportMonth'
+        - $ref: '#/components/parameters/ReportStatus'
+        - $ref: '#/components/parameters/ReportPaymentMethod'
+        - $ref: '#/components/parameters/ReportCategoryId'
+        - $ref: '#/components/parameters/ReportCashierId'
+        - $ref: '#/components/parameters/ReportStockStatus'
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/reports/profit:
+    get:
+      tags: [Reports]
+      operationId: getProfitReport
+      summary: Get profit report
+      description: Profit is revenue minus COGS minus operating expenses, not sales minus expenses.
+      x-permission: reports.view; subscription feature advanced_reports
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/ReportPeriod'
+        - $ref: '#/components/parameters/ReportFromDate'
+        - $ref: '#/components/parameters/ReportToDate'
+        - $ref: '#/components/parameters/ReportMonth'
+        - $ref: '#/components/parameters/ReportStatus'
+        - $ref: '#/components/parameters/ReportPaymentMethod'
+        - $ref: '#/components/parameters/ReportCategoryId'
+        - $ref: '#/components/parameters/ReportCashierId'
+        - $ref: '#/components/parameters/ReportStockStatus'
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/reports/profit-loss:
+    get:
+      tags: [Reports]
+      operationId: getProfitLossReport
+      summary: Get profit and loss report
+      description: Revenue - cost of goods sold - operating expenses.
+      x-permission: reports.view; subscription feature advanced_reports
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/ReportPeriod'
+        - $ref: '#/components/parameters/ReportFromDate'
+        - $ref: '#/components/parameters/ReportToDate'
+        - $ref: '#/components/parameters/ReportMonth'
+        - $ref: '#/components/parameters/ReportStatus'
+        - $ref: '#/components/parameters/ReportPaymentMethod'
+        - $ref: '#/components/parameters/ReportCategoryId'
+        - $ref: '#/components/parameters/ReportCashierId'
+        - $ref: '#/components/parameters/ReportStockStatus'
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/reports/products:
+    get:
+      tags: [Reports]
+      operationId: getBestSellingProductsReport
+      summary: Best-selling product report
+      x-permission: reports.view; subscription feature advanced_reports
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/ReportPeriod'
+        - $ref: '#/components/parameters/ReportFromDate'
+        - $ref: '#/components/parameters/ReportToDate'
+        - $ref: '#/components/parameters/ReportMonth'
+        - $ref: '#/components/parameters/ReportStatus'
+        - $ref: '#/components/parameters/ReportPaymentMethod'
+        - $ref: '#/components/parameters/ReportCategoryId'
+        - $ref: '#/components/parameters/ReportCashierId'
+        - $ref: '#/components/parameters/ReportStockStatus'
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/reports/categories:
+    get:
+      tags: [Reports]
+      operationId: getBestSellingCategoriesReport
+      summary: Best-selling category report
+      x-permission: reports.view; subscription feature advanced_reports
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/ReportPeriod'
+        - $ref: '#/components/parameters/ReportFromDate'
+        - $ref: '#/components/parameters/ReportToDate'
+        - $ref: '#/components/parameters/ReportMonth'
+        - $ref: '#/components/parameters/ReportStatus'
+        - $ref: '#/components/parameters/ReportPaymentMethod'
+        - $ref: '#/components/parameters/ReportCategoryId'
+        - $ref: '#/components/parameters/ReportCashierId'
+        - $ref: '#/components/parameters/ReportStockStatus'
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/reports/customers:
+    get:
+      tags: [Reports]
+      operationId: getCustomerReport
+      summary: Customer report
+      x-permission: reports.view; subscription feature advanced_reports
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/ReportPeriod'
+        - $ref: '#/components/parameters/ReportFromDate'
+        - $ref: '#/components/parameters/ReportToDate'
+        - $ref: '#/components/parameters/ReportMonth'
+        - $ref: '#/components/parameters/ReportStatus'
+        - $ref: '#/components/parameters/ReportPaymentMethod'
+        - $ref: '#/components/parameters/ReportCategoryId'
+        - $ref: '#/components/parameters/ReportCashierId'
+        - $ref: '#/components/parameters/ReportStockStatus'
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/reports/cashier-performance:
+    get:
+      tags: [Reports]
+      operationId: getCashierPerformanceReport
+      summary: Cashier performance report
+      x-permission: reports.view; subscription feature advanced_reports
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/ReportPeriod'
+        - $ref: '#/components/parameters/ReportFromDate'
+        - $ref: '#/components/parameters/ReportToDate'
+        - $ref: '#/components/parameters/ReportMonth'
+        - $ref: '#/components/parameters/ReportStatus'
+        - $ref: '#/components/parameters/ReportPaymentMethod'
+        - $ref: '#/components/parameters/ReportCategoryId'
+        - $ref: '#/components/parameters/ReportCashierId'
+        - $ref: '#/components/parameters/ReportStockStatus'
+        - $ref: '#/components/parameters/ReportFormat'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/reports/exports:
+    post:
+      tags: [Reports]
+      operationId: createReportExport
+      summary: Queue report export
+      description: Export supports csv, xlsx, pdf; large exports are queued and must not be loaded into application memory as a whole.
+      x-permission: reports.export
+      x-rate-limit: 10 requests per minute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReportExportRequest'}
+      responses:
+        '202': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/RateLimit'}
+  /api/v1/shop/reports/exports/{export}:
+    get:
+      tags: [Reports]
+      operationId: getReportExportStatus
+      summary: Get export status/download details
+      x-permission: reports.export
+      parameters:
+        - $ref: '#/components/parameters/ExportId'
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/shop/subscription:
+    get:
+      tags: [Subscriptions]
+      operationId: getShopSubscription
+      summary: Get current shop plan and subscription
+      x-permission: shop.subscriptions.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/subscription/plans:
+    get:
+      tags: [Subscriptions]
+      operationId: listAvailablePlans
+      summary: List available plans
+      x-permission: shop.subscriptions.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/shop/subscription/subscribe:
+    post:
+      tags: [Subscriptions]
+      operationId: subscribeShop
+      summary: Start plan, trial, or paid subscription
+      description: Client cannot set subscription/payment status. Paid subscription remains pending until platform verification.
+      x-permission: shop.subscriptions.view
+      x-rate-limit: 10 requests per minute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SubscribeRequest'}
+      responses:
+        '201': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/shop/subscription/cancel:
+    post:
+      tags: [Subscriptions]
+      operationId: cancelSubscription
+      summary: Cancel current paid subscription
+      x-permission: shop.subscriptions.view
+      responses:
+        '200': {$ref: '#/components/responses/Success'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+components:
+  securitySchemes:
+    SanctumBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum personal access token
+      description: Send the plain-text token returned by login/register/refresh.
+  parameters:
+    Page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+    PerPage: {name: per_page, in: query, description: Page size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+    Search: {name: search, in: query, description: Endpoint-defined text search, schema: {type: string, maxLength: 200}}
+    Sort: {name: sort, in: query, description: Allow-listed sort key; prefix `-` for descending. Allowed fields vary by endpoint., schema: {type: string}}
+    HostHeader: {name: Host, in: header, required: true, description: Shop domain used for tenant resolution., schema: {type: string, example: shop.example.com}}
+    IdempotencyKey: {name: Idempotency-Key, in: header, required: true, description: "Unique request key; checkout accepts at most 128 characters and requires letters, digits, dot, underscore, colon, or hyphen; POS accepts at most 150 characters.", schema: {type: string, minLength: 1, maxLength: 150}}
+    FileId: {name: file, in: path, required: true, schema: {type: integer}}
+    NotificationId: {name: notification, in: path, required: true, schema: {type: string, format: uuid}}
+    OrderId: {name: order, in: path, required: true, schema: {type: integer}}
+    PaymentId: {name: payment, in: path, required: true, schema: {type: integer}}
+    ShopId: {name: shop, in: path, required: true, schema: {type: integer}}
+    ShopDomainId: {name: shopDomain, in: path, required: true, schema: {type: integer}}
+    UserId: {name: user, in: path, required: true, schema: {type: integer}}
+    RoleId: {name: role, in: path, required: true, schema: {type: integer}}
+    PermissionId: {name: permission, in: path, required: true, schema: {type: integer}}
+    PlanId: {name: plan, in: path, required: true, schema: {type: integer}}
+    SubscriptionId: {name: subscription, in: path, required: true, schema: {type: integer}}
+    SubscriptionPaymentId: {name: payment, in: path, required: true, schema: {type: integer}}
+    CategoryId: {name: category, in: path, required: true, schema: {type: integer}}
+    ProductId: {name: product, in: path, required: true, schema: {type: integer}}
+    VariantId: {name: variant, in: path, required: true, schema: {type: integer}}
+    InventoryId: {name: item, in: path, required: true, schema: {type: integer}}
+    CustomerId: {name: customer, in: path, required: true, schema: {type: integer}}
+    AddressId: {name: address, in: path, required: true, schema: {type: integer}}
+    TagId: {name: tag, in: path, required: true, schema: {type: integer}}
+    NoteId: {name: note, in: path, required: true, schema: {type: integer}}
+    CartItemId: {name: item, in: path, required: true, schema: {type: integer}}
+    PosSessionId: {name: session, in: path, required: true, schema: {type: integer}}
+    SaleId: {name: sale, in: path, required: true, schema: {type: integer}}
+    DiscountId: {name: discount, in: path, required: true, schema: {type: integer}}
+    ExpenseId: {name: expense, in: path, required: true, schema: {type: integer}}
+    ExportId: {name: export, in: path, required: true, schema: {type: integer}}
+    ReportPeriod: {name: period, in: query, description: Select a predefined range or custom to supply from_date and to_date., schema: {type: string, enum: [today, yesterday, this_week, this_month, last_month, custom]}}
+    ReportFromDate: {name: from_date, in: query, description: Required with period=custom; ISO date., schema: {type: string, format: date}}
+    ReportToDate: {name: to_date, in: query, description: Required with period=custom; must be on or after from_date., schema: {type: string, format: date}}
+    ReportMonth: {name: month, in: query, description: Optional month filter in YYYY-MM format., schema: {type: string, pattern: '^\d{4}-\d{2}$'}}
+    ReportStatus: {name: status, in: query, description: Endpoint-defined status filter; maximum 30 characters., schema: {type: string, maxLength: 30}}
+    ReportPaymentMethod: {name: payment_method, in: query, description: Endpoint-defined payment method filter; maximum 40 characters., schema: {type: string, maxLength: 40}}
+    ReportCategoryId: {name: category_id, in: query, schema: {type: integer, minimum: 1}}
+    ReportCashierId: {name: cashier_id, in: query, schema: {type: integer, minimum: 1}}
+    ReportStockStatus: {name: stock_status, in: query, schema: {type: string, enum: [in_stock, low_stock, out_of_stock]}}
+    ReportFormat: {name: format, in: query, description: Export format; used by POST /api/v1/shop/reports/exports., schema: {type: string, enum: [csv, xlsx, pdf]}}
+  responses:
+    Success:
+      description: Successful request.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SuccessEnvelope'}
+          example: {success: true, message: "Request completed successfully.", data: {}, meta: {}}
+    PaginatedSuccess:
+      description: Successful paginated request.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PaginatedEnvelope'}
+          example: {success: true, message: "Records retrieved successfully.", data: [], meta: {current_page: 1, per_page: 20, total: 0, last_page: 1, from: null, to: null}}
+    ValidationError:
+      description: Invalid input (field-keyed errors).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {success: false, message: "Validation failed.", errors: {name: ["The name field is required."]}}
+    Unauthorized:
+      description: Missing, expired, or invalid bearer token.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {success: false, message: "Unauthenticated.", errors: []}
+    Forbidden:
+      description: Authenticated user lacks role, permission, tenant access, feature, or limit.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {success: false, message: "Forbidden.", errors: []}
+    NotFound:
+      description: Resource not found in authorized tenant or active domain is unresolved.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {success: false, message: "Resource not found.", errors: []}
+    Conflict:
+      description: Duplicate idempotent request or incompatible resource state.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {success: false, message: "The requested operation conflicts with current state.", errors: []}
+    RateLimit:
+      description: Request rate limit exceeded.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+    ServerError:
+      description: Unexpected server error; internal details are not exposed.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: {type: boolean, example: true}
+        message: {type: string}
+        data: {}
+        meta: {type: object, additionalProperties: true}
+    PaginatedEnvelope:
+      allOf:
+        - {$ref: '#/components/schemas/SuccessEnvelope'}
+        - type: object
+          properties:
+            data: {type: array, items: {}}
+            meta:
+              type: object
+              required: [current_page, per_page, total, last_page, from, to]
+              properties:
+                current_page: {type: integer}
+                per_page: {type: integer}
+                total: {type: integer}
+                last_page: {type: integer}
+                from: {type: integer, nullable: true}
+                to: {type: integer, nullable: true}
+    ErrorEnvelope:
+      type: object
+      required: [success, message, errors]
+      properties:
+        success: {type: boolean, example: false}
+        message: {type: string}
+        errors: {oneOf: [{type: object, additionalProperties: {type: array, items: {type: string}}}, {type: array}]}
+    RegisterRequest:
+      type: object
+      required: [name, email, password, password_confirmation]
+      properties:
+        name: {type: string, maxLength: 120}
+        email: {type: string, format: email, maxLength: 254}
+        phone: {type: string, pattern: '^\+?[0-9]{6,20}$', nullable: true}
+        password: {type: string, format: password, minLength: 12, description: "Requires letters, mixed case, and numbers."}
+        password_confirmation: {type: string, format: password}
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login: {type: string, description: Email address or phone number}
+        password: {type: string, format: password}
+        device_name: {type: string, maxLength: 100, default: web}
+    ProfileRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: {type: string, maxLength: 180}
+        email: {type: string, format: email, nullable: true}
+        phone: {type: string, maxLength: 32, nullable: true}
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, password, password_confirmation]
+      properties:
+        current_password: {type: string, format: password}
+        password: {type: string, format: password, minLength: 12, description: "Requires letters, mixed case, and numbers."}
+        password_confirmation: {type: string, format: password}
+    FileUploadRequest:
+      type: object
+      required: [file, category]
+      properties:
+        file: {type: string, format: binary, description: "JPEG, PNG, WebP, or PDF; configured upload size limit applies, with additional configured image size/dimension limits."}
+        category: {type: string, enum: [shop_logo, product_image, category_image, customer_document, payment_proof, expense_document]}
+        visibility: {type: string, enum: [public, private], default: private}
+      description: Public visibility is allowed only for categories configured as public; sensitive customer, payment, and expense documents remain private.
+    CreateShopRequest:
+      type: object
+      required: [name, owner_id]
+      properties:
+        name: {type: string, maxLength: 180}
+        owner_id: {type: integer, description: Must be an active non-platform user}
+        description: {type: string, nullable: true}
+        phone: {type: string, nullable: true}
+        email: {type: string, format: email, nullable: true}
+        address: {type: string, nullable: true}
+        city: {type: string, nullable: true}
+        township: {type: string, nullable: true}
+        state: {type: string, nullable: true}
+        country: {type: string, default: Myanmar}
+        timezone: {type: string, default: Asia/Yangon}
+        currency: {type: string, minLength: 3, maxLength: 3, default: MMK}
+    UpdateShopRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: {type: string, maxLength: 180}
+        description: {type: string, nullable: true}
+        phone: {type: string, nullable: true}
+        email: {type: string, format: email, nullable: true}
+        address: {type: string, nullable: true}
+        city: {type: string, nullable: true}
+        township: {type: string, nullable: true}
+        state: {type: string, nullable: true}
+        country: {type: string}
+        timezone: {type: string}
+        currency: {type: string, minLength: 3, maxLength: 3}
+        status: {type: string, enum: [pending, active, suspended, inactive], description: Platform endpoint only}
+    ShopSettingsRequest:
+      type: object
+      required: [settings]
+      properties:
+        settings: {type: array, items: {type: object, required: [key, type, value], properties: {key: {type: string}, type: {type: string, enum: [string, integer, decimal, boolean, json]}, value: {}, description: {type: string}}}}
+    CategoryRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 180}
+        parent_id: {type: integer, nullable: true, description: Must belong to same shop; cycles rejected}
+        slug: {type: string, maxLength: 200}
+        description: {type: string, nullable: true}
+        image_file_id: {type: integer, nullable: true}
+        status: {type: string, enum: [active, inactive]}
+        sort_order: {type: integer}
+    CategoryUpdateRequest:
+      allOf:
+        - {$ref: '#/components/schemas/CategoryRequest'}
+      description: Partial category fields; parent must remain same-shop and cannot create a cycle.
+    ProductRequest:
+      type: object
+      required: [name, sku, selling_price]
+      properties:
+        name: {type: string, maxLength: 180}
+        slug: {type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'}
+        sku: {type: string, maxLength: 100}
+        category_id: {type: integer, nullable: true}
+        barcode: {type: string, nullable: true}
+        description: {type: string, nullable: true}
+        short_description: {type: string, nullable: true}
+        cost_price: {type: string, pattern: '^\d+(\.\d{1,2})?$'}
+        selling_price: {type: string, pattern: '^\d+(\.\d{1,2})?$'}
+        compare_price: {type: string, nullable: true}
+        status: {type: string, enum: [draft, active, archived]}
+        is_featured: {type: boolean}
+        track_inventory: {type: boolean}
+        allow_backorder: {type: boolean}
+        weight: {type: string, nullable: true}
+        unit: {type: string}
+        metadata: {type: object, nullable: true, additionalProperties: true}
+        image_file_ids: {type: array, maxItems: 20, items: {type: integer}, description: Same-shop public product_image files only}
+    ProductUpdateRequest:
+      allOf:
+        - {$ref: '#/components/schemas/ProductRequest'}
+      description: Partial update; SKU and slug remain unique within tenant.
+    VariantRequest:
+      type: object
+      required: [sku, price]
+      properties:
+        sku: {type: string}
+        barcode: {type: string, nullable: true}
+        price: {type: string, description: Decimal money}
+        cost_price: {type: string, nullable: true}
+        track_inventory: {type: boolean}
+        allow_backorder: {type: boolean}
+        weight: {type: string, nullable: true}
+        attributes: {type: object, additionalProperties: true}
+        option_value_ids: {type: array, items: {type: integer}}
+    VariantUpdateRequest:
+      allOf:
+        - {$ref: '#/components/schemas/VariantRequest'}
+      description: Partial variant update.
+    AddCartItemRequest:
+      type: object
+      required: [product_id, quantity]
+      properties:
+        product_id: {type: integer}
+        variant_id: {type: integer, nullable: true, minimum: 1}
+        quantity: {type: number, minimum: 0, exclusiveMinimum: true, maximum: 999999999999.999, description: Positive quantity with at most three decimal places.}
+    UpdateCartItemRequest:
+      type: object
+      required: [quantity]
+      properties:
+        quantity: {type: number, minimum: 0, exclusiveMinimum: true, maximum: 999999999999.999, description: Positive quantity with at most three decimal places.}
+    CheckoutRequest:
+      type: object
+      required: [customer_address_id, payment_method]
+      properties:
+        customer_address_id: {type: integer}
+        payment_method: {type: string, description: Enabled method configured for current shop}
+        discount_code: {type: string, nullable: true}
+        customer_note: {type: string, nullable: true}
+    CreateShopDomainRequest:
+      type: object
+      required: [domain]
+      properties:
+        domain: {type: string, maxLength: 253, description: Custom hostname; type defaults to custom.}
+        type: {type: string, enum: [custom], default: custom}
+    VerifyShopDomainRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, minLength: 64, maxLength: 64}
+    PaymentProofRequest:
+      type: object
+      required: [file]
+      properties:
+        file: {type: string, format: binary, description: "JPEG, PNG, WebP, or PDF; configured upload size and image-dimension limits apply."}
+        transaction_reference: {type: string, nullable: true, maxLength: 150}
+        note: {type: string, nullable: true, maxLength: 2000}
+    PaymentDecisionRequest:
+      type: object
+      properties:
+        note: {type: string, nullable: true}
+    InventoryAdjustmentRequest:
+      type: object
+      required: [product_id, type, quantity_change, reason]
+      properties:
+        product_id: {type: integer}
+        product_variant_id: {type: integer, nullable: true}
+        type: {type: string, enum: [purchase, sale, return, adjustment, damage, transfer, opening_stock]}
+        quantity_change: {type: string, description: Decimal quantity; sign constrained by transaction type}
+        reorder_level: {type: string}
+        reason: {type: string, maxLength: 500}
+        reference_type: {type: string, nullable: true}
+        reference_id: {type: integer, nullable: true}
+    OrderStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [pending, confirmed, processing, ready_to_ship, shipping, delivered, completed, cancelled, refunded, returned]}
+        note: {type: string, nullable: true}
+    OpenPosSessionRequest:
+      type: object
+      required: [opening_cash]
+      properties:
+        opening_cash: {type: string, description: Non-negative decimal money}
+    ClosePosSessionRequest:
+      type: object
+      required: [actual_cash]
+      properties:
+        actual_cash: {type: string, description: Counted cash as decimal money}
+        note: {type: string, nullable: true}
+    PosSaleRequest:
+      type: object
+      required: [items, payment_method]
+      properties:
+        customer_id: {type: integer, nullable: true}
+        customer_name: {type: string, maxLength: 180, nullable: true}
+        customer_phone: {type: string, maxLength: 32, nullable: true}
+        items: {type: array, minItems: 1, maxItems: 100, items: {type: object, required: [product_id, quantity], properties: {product_id: {type: integer, minimum: 1}, variant_id: {type: integer, minimum: 1, nullable: true}, quantity: {type: number, minimum: 0, exclusiveMinimum: true, maximum: 999999999999.999, description: Positive quantity with at most three decimal places.}}}}
+        payment_method: {type: string, enum: [cash, kbzpay, wavepay, bank, other]}
+        payment_reference: {type: string, maxLength: 150, nullable: true}
+        discount_code: {type: string, maxLength: 64, nullable: true}
+    RefundRequest:
+      type: object
+      properties:
+        reason: {type: string, nullable: true, maxLength: 500}
+    DiscountRequest:
+      type: object
+      required: [name, type, value]
+      properties:
+        name: {type: string}
+        code: {type: string, nullable: true}
+        type: {type: string, enum: [percentage, fixed_amount, product, category]}
+        value: {type: string}
+        minimum_order_amount: {type: string}
+        maximum_discount_amount: {type: string, nullable: true}
+        start_at: {type: string, format: date-time}
+        end_at: {type: string, format: date-time}
+        usage_limit: {type: integer, nullable: true}
+        customer_limit: {type: integer, nullable: true}
+        product_ids: {type: array, items: {type: integer}}
+        category_ids: {type: array, items: {type: integer}}
+        customer_ids: {type: array, items: {type: integer}}
+        status: {type: string}
+    DiscountUpdateRequest:
+      allOf:
+        - {$ref: '#/components/schemas/DiscountRequest'}
+      description: Partial discount update.
+    ExpenseRequest:
+      type: object
+      required: [title, amount, expense_date, payment_method]
+      properties:
+        category_id: {type: integer, nullable: true}
+        title: {type: string, maxLength: 180}
+        amount: {type: string, pattern: '^\d+(\.\d{1,2})?$'}
+        expense_date: {type: string, format: date}
+        payment_method: {type: string}
+        description: {type: string, nullable: true}
+        attachment_file_id: {type: integer, nullable: true, description: Authorized private central file}
+    ExpenseUpdateRequest:
+      allOf:
+        - {$ref: '#/components/schemas/ExpenseRequest'}
+      description: Partial expense update.
+    CustomerRequest:
+      type: object
+      required: [name]
+      properties:
+        user_id: {type: integer, nullable: true, minimum: 1, description: Existing customer account to link on creation; cannot be changed later.}
+        name: {type: string, maxLength: 180}
+        phone: {type: string, nullable: true, maxLength: 32}
+        email: {type: string, format: email, nullable: true, maxLength: 254}
+        address: {type: string, nullable: true, maxLength: 500}
+        status: {type: string, enum: [active, inactive]}
+    CustomerUpdateRequest:
+      type: object
+      description: Partial shop relationship update; user_id and customer_code are immutable/prohibited.
+      properties:
+        name: {type: string, maxLength: 180}
+        phone: {type: string, nullable: true, maxLength: 32}
+        email: {type: string, format: email, nullable: true, maxLength: 254}
+        address: {type: string, nullable: true, maxLength: 500}
+        status: {type: string, enum: [active, inactive]}
+    CustomerAddressRequest:
+      type: object
+      required: [recipient_name, address_line_1]
+      properties:
+        label: {type: string, maxLength: 80}
+        recipient_name: {type: string, maxLength: 180}
+        phone: {type: string, nullable: true, maxLength: 32}
+        address_line_1: {type: string, maxLength: 255}
+        address_line_2: {type: string, nullable: true, maxLength: 255}
+        city: {type: string, nullable: true, maxLength: 100}
+        township: {type: string, nullable: true, maxLength: 100}
+        state: {type: string, nullable: true, maxLength: 100}
+        postal_code: {type: string, nullable: true, maxLength: 20}
+        country: {type: string, minLength: 2, maxLength: 2}
+        is_default: {type: boolean}
+    CustomerAddressUpdateRequest:
+      type: object
+      description: Partial update; required fields from creation are optional unless supplied.
+      properties:
+        label: {type: string, maxLength: 80}
+        recipient_name: {type: string, maxLength: 180}
+        phone: {type: string, nullable: true, maxLength: 32}
+        address_line_1: {type: string, maxLength: 255}
+        address_line_2: {type: string, nullable: true, maxLength: 255}
+        city: {type: string, nullable: true, maxLength: 100}
+        township: {type: string, nullable: true, maxLength: 100}
+        state: {type: string, nullable: true, maxLength: 100}
+        postal_code: {type: string, nullable: true, maxLength: 20}
+        country: {type: string, minLength: 2, maxLength: 2}
+        is_default: {type: boolean}
+    CustomerTagRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        color: {type: string, nullable: true}
+    CustomerNoteRequest:
+      type: object
+      required: [note]
+      properties:
+        note: {type: string, maxLength: 10000}
+    PlanRequest:
+      type: object
+      required: [name, slug, price, features]
+      properties:
+        name: {type: string}
+        slug: {type: string}
+        description: {type: string, nullable: true}
+        price: {type: string, pattern: '^\d+(\.\d{1,2})?$'}
+        currency: {type: string, minLength: 3, maxLength: 3}
+        billing_interval: {type: string, enum: [monthly, yearly]}
+        trial_days: {type: integer, minimum: 0}
+        is_active: {type: boolean}
+        sort_order: {type: integer}
+        features: {type: object, additionalProperties: {}}
+    SubscribeRequest:
+      type: object
+      required: [plan_id]
+      properties:
+        plan_id: {type: integer}
+        payment_method: {type: string, nullable: true}
+        payment_reference: {type: string, nullable: true}
+    RoleCreateRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name: {type: string, maxLength: 120}
+        slug: {type: string, maxLength: 120}
+        description: {type: string, nullable: true}
+        permission_ids: {type: array, items: {type: integer, uniqueItems: true}}
+    RoleUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: {type: string, maxLength: 120}
+        description: {type: string, nullable: true}
+        permission_ids: {type: array, items: {type: integer, uniqueItems: true}}
+    PermissionRequest:
+      type: object
+      required: [name, slug, module]
+      properties:
+        name: {type: string, maxLength: 150}
+        slug: {type: string, pattern: '^[a-zA-Z0-9._-]+$'}
+        module: {type: string, maxLength: 100}
+        description: {type: string, nullable: true}
+    PermissionUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: {type: string, maxLength: 150}
+        module: {type: string, maxLength: 100}
+        description: {type: string, nullable: true}
+    SettingsRequest:
+      type: object
+      required: [settings]
+      properties:
+        settings:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [key, value, type]
+            properties:
+              key: {type: string, maxLength: 150}
+              value: {}
+              type: {type: string, enum: [string, integer, decimal, boolean, json]}
+              description: {type: string, nullable: true}
+    ProvisionSubdomainRequest:
+      type: object
+      required: [label]
+      properties:
+        label: {type: string}
+        is_primary: {type: boolean, default: false}
+    ApproveDomainRequest:
+      type: object
+      properties:
+        is_primary: {type: boolean, default: false}
+    ReportExportRequest:
+      type: object
+      required: [report, format]
+      properties:
+        report: {type: string}
+        format: {type: string, enum: [csv, xlsx, pdf]}
+        period: {type: string, enum: [today, yesterday, this_week, this_month, last_month, custom]}
+        from_date: {type: string, format: date}
+        to_date: {type: string, format: date}
+        filters: {type: object, additionalProperties: true}
+    CancelOrderRequest:
+      type: object
+      properties:
+        note: {type: string, nullable: true}
