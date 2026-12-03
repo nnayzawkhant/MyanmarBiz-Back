@@ -37,15 +37,19 @@ use RuntimeException;
 
 class LocalScaleDataSeeder extends Seeder
 {
-    private const PRODUCT_COUNT = 1200;
+    private const PRODUCT_COUNT = 25;
 
-    private const CUSTOMER_COUNT = 250;
+    private const CUSTOMER_COUNT = 10;
 
-    private const ORDER_COUNT = 300;
+    private const ORDER_COUNT = 15;
 
-    private const POS_SALE_COUNT = 300;
+    private const POS_SALE_COUNT = 15;
 
-    private const EXPENSE_COUNT = 120;
+    private const EXPENSE_COUNT = 10;
+
+    private const BUNDLE_COUNT = 5;
+
+    private const STOREFRONT_EXTRA_COUNT = 10;
 
     private const CATEGORIES = [
         ['slug' => 'scale-groceries', 'name' => 'Groceries'],
@@ -83,7 +87,8 @@ class LocalScaleDataSeeder extends Seeder
         $this->command?->info(
             'Local scale demo data seeded: '.self::PRODUCT_COUNT.' products, '
             .self::CUSTOMER_COUNT.' customers, '.self::ORDER_COUNT.' online orders, '
-            .self::POS_SALE_COUNT.' POS sales, and '.self::EXPENSE_COUNT.' expenses.',
+            .self::POS_SALE_COUNT.' POS sales, '.self::EXPENSE_COUNT.' expenses, '
+            .self::BUNDLE_COUNT.' bundles, and '.self::STOREFRONT_EXTRA_COUNT.' storefront extras.',
         );
     }
 
@@ -517,7 +522,7 @@ class LocalScaleDataSeeder extends Seeder
      */
     private function seedStorefrontExtras(Shop $shop, Collection $customers, Collection $products): void
     {
-        for ($number = 1; $number <= 30; $number++) {
+        for ($number = 1; $number <= self::BUNDLE_COUNT; $number++) {
             $firstProduct = $products[($number * 2 - 1) % $products->count()];
             $secondProduct = $products[($number * 2) % $products->count()];
             $price = (int) $firstProduct->selling_price + (int) $secondProduct->selling_price - 1000;
@@ -550,7 +555,7 @@ class LocalScaleDataSeeder extends Seeder
             }
         }
 
-        for ($number = 1; $number <= 100; $number++) {
+        for ($number = 1; $number <= self::STOREFRONT_EXTRA_COUNT; $number++) {
             $customer = $customers[($number - 1) % $customers->count()];
             $product = $products[($number * 13 - 1) % $products->count()];
 
