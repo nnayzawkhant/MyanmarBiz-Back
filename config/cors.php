@@ -2,7 +2,7 @@
 
 $origins = array_filter(array_map(
     'trim',
-    explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'http://localhost:3000,http://localhost:5173')),
+    explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'http://localhost:3000,http://localhost:5173, https://myanmarbiz-admin.wasmer.app, https://myanmarbiz.wasmer.app')),
 ));
 
 return [
