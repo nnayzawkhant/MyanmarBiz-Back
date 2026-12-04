@@ -51,15 +51,15 @@ class LocalStorefrontSeederTest extends TestCase
 
         $this->assertDatabaseCount('users', 11);
         $this->assertDatabaseCount('shops', 5);
-        $this->assertDatabaseCount('customers', 252);
-        $this->assertDatabaseCount('shop_customers', 252);
-        $this->assertDatabaseCount('products', 1252);
-        $this->assertDatabaseCount('orders', 302);
-        $this->assertDatabaseCount('pos_sales', 301);
-        $this->assertDatabaseCount('expenses', 121);
-        $this->assertDatabaseCount('product_reviews', 100);
-        $this->assertDatabaseCount('wishlist_items', 100);
-        $this->assertDatabaseCount('carts', 100);
+        $this->assertDatabaseCount('customers', 12);
+        $this->assertDatabaseCount('shop_customers', 12);
+        $this->assertDatabaseCount('products', 77);
+        $this->assertDatabaseCount('orders', 17);
+        $this->assertDatabaseCount('pos_sales', 16);
+        $this->assertDatabaseCount('expenses', 11);
+        $this->assertDatabaseCount('product_reviews', 10);
+        $this->assertDatabaseCount('wishlist_items', 10);
+        $this->assertDatabaseCount('carts', 10);
         $this->assertDatabaseCount('user_roles', 11);
         $this->assertDatabaseCount('shop_domains', 6);
 
