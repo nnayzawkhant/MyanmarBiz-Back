@@ -78,6 +78,12 @@ class ExampleTest extends TestCase
             ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:3000');
 
         $this->call('OPTIONS', '/api/v1/health', server: [
+            'HTTP_ORIGIN' => 'https://myanmar-biz-admin.vercel.app',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST',
+        ])->assertNoContent()
+            ->assertHeader('Access-Control-Allow-Origin', 'https://myanmar-biz-admin.vercel.app');
+
+        $this->call('OPTIONS', '/api/v1/health', server: [
             'HTTP_ORIGIN' => 'https://untrusted.example',
             'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
         ])->assertNoContent()
