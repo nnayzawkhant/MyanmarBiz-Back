@@ -31,6 +31,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('subscriptions:notify-lifecycle')->dailyAt('08:00')->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->trustProxies(at: '*');
+
         $middleware->alias([
             'permission' => EnsurePermission::class,
             'shop.member' => EnsureShopMember::class,
